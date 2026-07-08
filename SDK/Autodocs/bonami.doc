@@ -1,0 +1,641 @@
+
+TABLE OF CONTENTS
+
+bonami.library/Using bonami.library
+bonami.library/OpenMDNSEngine
+bonami.library/CloseMDNSEngine
+bonami.library/RegisterServiceA
+bonami.library/UpdateServiceA
+bonami.library/DeregisterService
+bonami.library/BrowseServiceTypeA
+bonami.library/StopBrowse
+bonami.library/ResolveServiceA
+bonami.library/StopResolve
+bonami.library/MakeTXTRecordA
+bonami.library/FreeTXTRecord
+bonami.library/GetMDNSStatusA
+bonami.library/InquiryFromNIPCTagsA
+bonami.library/PublishNIPCEntitiesA
+bonami.library/UnpublishNIPCEntitiesA
+
+
+bonami.library/Using bonami.library           bonami.library/Using bonami.library
+
+   NAME
+        bonami.library - Multicast DNS and DNS-SD for AmigaOS
+
+   FUNCTION
+        bonami.library is the AmigaOS subsystem for **RFC 6762 (mDNS)** and
+        **RFC 6763 (DNS-SD)**.  It advertises and discovers services on the
+        local ``.local`` multicast domain (Bonjour / Avahi semantics) using an
+        internal engine task, ``mdns.task``.
+
+        bonami.library is the **control plane** (discovery and advertisement).
+        Your application still owns the **data plane**: after resolve, use
+        bsdsocket ``connect()`` to the host and port returned in the SRV record.
+        bonami does not proxy or listen on your service port.
+
+   OPENING THE LIBRARY
+        OpenLibrary("bonami.library", 40) returns a ``struct BonamiBase *``.
+        Call ``OpenMDNSEngine()`` before register, browse, or resolve.  Call
+        ``CloseMDNSEngine()`` when finished; ``CloseLibrary()`` also detaches
+        from the engine when the library open count reaches zero.
+
+   SHARED ENGINE
+        The engine state lives in a system-wide NamedObject token
+        ``Envoy.mdns``.  The first client to call ``OpenMDNSEngine()`` creates
+        the token and starts ``mdns.task``; further clients attach and share the
+        same engine.  Reference counted per opener; the engine stops when the
+        last client calls ``CloseMDNSEngine()`` (or closes the library with no
+        remaining opens).
+
+        ``mdns.task`` opens its own bsdsocket.library base, UDP socket, and
+        MsgPort in **its own task context**.  Sockets and signals belong to the
+        task that created them; the engine must not inherit a client's socket.
+
+   HOOK CONTEXT (CRITICAL)
+        ``BrowseServiceTypeA`` and ``ResolveServiceA`` invoke your ``struct Hook``
+        from **mdns.task** (a bare Exec task, not a DOS Process) via
+        utility.library ``CallHookPkt()``.
+
+        From a Hook you MUST NOT:
+          - call DOS or C library I/O (no ``printf``, ``PutStr``, etc.);
+          - call back into bonami.library (register, browse, resolve, status).
+
+        A Hook calling back into bonami would post IPC to the engine and wait
+        for a reply while the engine is busy running the Hook — deadlock.
+
+        Safe pattern: the Hook only copies the event into a buffer or ring
+        guarded by ``Forbid()``/``Permit()``; the client's main loop drains it
+        and performs I/O and further library calls.  See SDK/Examples/ba_common.c
+        (``BARing``) and the Nearby / Handshake / Share tools.
+
+   LOCAL REGISTRATION
+        Services registered on this machine with ``RegisterServiceA`` are
+        delivered **directly** to local browse and resolve sessions and seeded
+        into the engine cache, without requiring the UDP receive path.  A
+        ``Share`` on this Amiga is therefore visible to ``Nearby`` on the same
+        Amiga even when inbound multicast is not delivered (e.g. some
+        bsdsocket emulation setups).  Deregister removes the local cache entry
+        and fires ``MEVENT_REMOVE`` to active browse sessions.
+
+   ENVIRONMENT
+        ``BONAMI_MDNS_PORT`` - if set, overrides the engine UDP **bind** (source)
+        port.  Default is ``0`` (ephemeral): the stack picks a free port so
+        queries become legacy-unicast and answers may return directly to the
+        client port.  Set to ``5353`` to bind the well-known mDNS port.
+
+   HEADERS AND LAYERING
+        ``<bonami/mdns.h>``     - DNS-SD API, tags, errors, hook messages
+        ``<bonami/nipc.h>``     - Envoy / nipc.library bridge entry points
+        ``<libraries/bonamibase.h>`` - ``BonamiBase``, opaque ref typedefs
+        ``<proto/bonami.h>``    - library vectors (pragma or link library)
+
+        API layering: ``docs/API_SHAPE.md``.
+
+   SEE ALSO
+        OpenMDNSEngine, RegisterServiceA, BrowseServiceTypeA, ResolveServiceA,
+        SDK/Examples/README.md, docs/API_SHAPE.md
+
+
+bonami.library/OpenMDNSEngine                   bonami.library/OpenMDNSEngine
+
+   NAME
+        OpenMDNSEngine - attach the shared mDNS engine
+
+   SYNOPSIS
+        result = OpenMDNSEngine()
+          d0
+
+        LONG OpenMDNSEngine(void);
+
+   FUNCTION
+        Attaches this library opener to the shared NamedObject engine token
+        ``Envoy.mdns`` and ensures ``mdns.task`` is running.  Safe to call from
+        multiple processes or tasks; each successful call increments the token
+        use count.  Subsequent DNS-SD calls use IPC to the engine's MsgPort.
+
+        If the engine task is not yet running, this call blocks until the engine
+        has bound its socket, created its port, and completed its readiness
+        handshake (typically under one second).
+
+   RESULTS
+        ``MDNS_OK`` (0) on success, or a negative ``MDNSERR_*`` code (commonly
+        ``MDNSERR_NOENGINE`` if the engine task failed to start).
+
+   NOTES
+        Pair with ``CloseMDNSEngine()`` when your application is done with
+        discovery.  Leaving the engine open is fine while browsing continuously.
+
+   SEE ALSO
+        CloseMDNSEngine, RegisterServiceA, BrowseServiceTypeA
+
+
+bonami.library/CloseMDNSEngine                 bonami.library/CloseMDNSEngine
+
+   NAME
+        CloseMDNSEngine - detach from the shared mDNS engine
+
+   SYNOPSIS
+        CloseMDNSEngine()
+                         a6
+
+        void CloseMDNSEngine(void);
+
+   FUNCTION
+        Decrements this opener's reference on the shared engine token.  When the
+        last opener detaches, sends ``SHUTDOWN`` to ``mdns.task``, waits for the
+        engine's reply (the engine defers the reply until its own teardown is
+        complete), withdraws the NamedObject, and frees engine resources.
+
+        No effect if ``OpenMDNSEngine()`` was not called successfully for this
+        opener, or if already closed.
+
+   INPUTS
+        None (library base in a6).
+
+   RESULTS
+        None.
+
+   NOTES
+        ``CloseLibrary()`` on bonami.library also calls ``MDNSTokenDetach()`` when
+        the library open count reaches zero, so explicit ``CloseMDNSEngine()``
+        is recommended but not strictly required before ``CloseLibrary()``.
+
+        Stop active browse sessions with ``StopBrowse()`` before closing if you
+        want clean session teardown; otherwise the engine frees browse state on
+        shutdown.
+
+   SEE ALSO
+        OpenMDNSEngine, StopBrowse, DeregisterService
+
+
+bonami.library/RegisterServiceA               bonami.library/RegisterServiceA
+
+   NAME
+        RegisterServiceA - advertise a DNS-SD service
+
+   SYNOPSIS
+        result = RegisterServiceA(tags)
+          d0                    a0
+
+        LONG RegisterServiceA(struct TagItem *tags);
+
+   FUNCTION
+        Registers an mDNS service instance on the local ``.local`` domain
+        (Bonjour / DNS-SD semantics).  The engine multicasts a standard
+        announcement (PTR + SRV + TXT + A) and delivers the service to any
+        local browse or resolve sessions on this machine.
+
+        The SRV target is ``<hostname>.local`` where ``<hostname>`` is the
+        engine host label from ``gethostname()`` (with ``.local`` appended when
+        the name has no domain).  The A record maps that host name to the
+        engine's IPv4 address from ``gethostid()``.
+
+        **You must already be listening on the advertised port** in your
+        application (or start listening immediately).  bonami only publishes
+        metadata; it does not open the service socket for you.
+
+   TAGS
+        MDNS_ServiceName (STRPTR) - instance name (e.g. ``AmigaShare``).
+            Required.
+
+        MDNS_ServiceType (STRPTR) - DNS-SD type (e.g. ``_http._tcp``).
+            Required.
+
+        MDNS_Port (ULONG) - TCP or UDP port your service listens on.
+            Required; must be non-zero.
+
+        MDNS_TXTRecord (STRPTR) - optional TXT payload (dns-sd key=value text).
+
+        MDNS_Domain (STRPTR) - domain; default ``local``.
+
+        MDNS_RegisterRef (MDNSRegisterRef *) - receives an opaque handle for
+            ``DeregisterService()``.
+
+   ENVOY NIPC
+        For Envoy NIPC servers use type ``_envoy-nipc._tcp`` (``MDNS_TYPE_ENVOY_NIPC``)
+        and TXT key ``entity=<name>`` (``MDNS_TXTKEY_ENTITY``).  Port is typically 376.
+
+   RESULTS
+        ``MDNS_OK`` on success.  ``MDNS_RegisterRef`` is written on success.
+
+   SEE ALSO
+        DeregisterService, BrowseServiceTypeA, docs/API_SHAPE.md
+
+
+bonami.library/UpdateServiceA                   bonami.library/UpdateServiceA
+
+   NAME
+        UpdateServiceA - update an advertised service
+
+   SYNOPSIS
+        result = UpdateServiceA(ref, tags)
+          d0                a0    a1
+
+        LONG UpdateServiceA(MDNSRegisterRef ref, struct TagItem *tags);
+
+   FUNCTION
+        Intended to change TXT, port, or other fields of an existing registration
+        identified by ``ref``.  Accepts the same tags as ``RegisterServiceA``
+        (except ``MDNS_RegisterRef``).
+
+   INPUTS
+        ref - opaque handle from ``MDNS_RegisterRef`` at register time.
+        tags - new field values.
+
+   RESULTS
+        Currently returns ``MDNSERR_BADPARAM`` from the engine: **not yet
+        implemented**.  Use ``DeregisterService()`` followed by a new
+        ``RegisterServiceA()`` to change an advertisement.
+
+   SEE ALSO
+        RegisterServiceA, DeregisterService
+
+
+bonami.library/DeregisterService               bonami.library/DeregisterService
+
+   NAME
+        DeregisterService - stop advertising a service
+
+   SYNOPSIS
+        DeregisterService(ref)
+                          a0
+
+        void DeregisterService(MDNSRegisterRef ref);
+
+   FUNCTION
+        Removes a service previously registered with ``RegisterServiceA``.
+        Withdraws it from the engine's service list, notifies local browse
+        sessions with ``MEVENT_REMOVE``, and drops the cache entry.
+
+   INPUTS
+        ref - opaque handle from ``MDNS_RegisterRef``.
+
+   RESULTS
+        None.
+
+   NOTES
+        Passing a null or invalid ref is silently ignored.
+
+   SEE ALSO
+        RegisterServiceA
+
+
+bonami.library/BrowseServiceTypeA           bonami.library/BrowseServiceTypeA
+
+   NAME
+        BrowseServiceTypeA - browse for a DNS-SD service type
+
+   SYNOPSIS
+        result = BrowseServiceTypeA(type, hook, tags)
+          d0                      a0    a1     a2
+
+        LONG BrowseServiceTypeA(STRPTR type, struct Hook *hook,
+            struct TagItem *tags);
+
+   FUNCTION
+        Starts a browse session for ``type`` (e.g. ``_http._tcp`` or
+        ``_envoy-nipc._tcp``).  The engine sends periodic PTR queries, maintains
+        a cache of instances, and invokes ``hook`` when instances are added or
+        removed.
+
+        On session start, any services **already registered on this machine**
+        matching ``type`` are reported immediately (``MEVENT_ADD``), then the
+        engine queries the network for remote responders.
+
+        For **meta enumeration** of service types on the LAN, browse
+        ``_services._dns-sd._udp`` (``MDNS_TYPE_SERVICES_DNS_SD``).  Each
+        discovered type is reported as ``MEVENT_ADD`` with the type split across
+        ``bm_Instance.si_Name`` and ``si_Type`` (see hook message below).
+
+   INPUTS
+        type - DNS-SD service type string.
+        hook - ``struct Hook``; ``h_Entry`` called via ``CallHookPkt(hook,
+            task, &MDNSBrowseMsg)`` where ``task`` is the calling task at
+            browse time (stored in the session).
+
+   TAGS
+        MDNS_BrowseRef (MDNSBrowseRef *) - receives opaque handle for
+            ``StopBrowse()``.
+
+   HOOK MESSAGE
+        ``struct MDNSBrowseMsg``:
+          ``bm_Code`` - ``MEVENT_ADD`` or ``MEVENT_REMOVE``
+          ``bm_Instance`` - ``struct MDNSServiceInstance`` snapshot (name, type,
+            host, port, TXT, IPv4 address when known)
+
+   RESULTS
+        ``MDNS_OK`` on success.  ``MDNS_BrowseRef`` written on success.
+
+   NOTES
+        **Hook context:** see ``Using bonami.library``.  Hooks run in
+        ``mdns.task``; use a capture/drain pattern in the client main loop.
+
+        Browse continues until ``StopBrowse()`` or engine shutdown.  The engine
+        re-sends PTR queries about every three seconds while the session is
+        active.
+
+        Duplicate ``MEVENT_ADD`` notifications for the same instance are
+        suppressed unless instance data (port, host, TXT, address) changes.
+
+   SEE ALSO
+        StopBrowse, ResolveServiceA, Using bonami.library
+
+
+bonami.library/StopBrowse                           bonami.library/StopBrowse
+
+   NAME
+        StopBrowse - end a browse session
+
+   SYNOPSIS
+        StopBrowse(ref)
+                   a0
+
+        void StopBrowse(MDNSBrowseRef ref);
+
+   FUNCTION
+        Stops an active browse session created by ``BrowseServiceTypeA`` and
+        frees the session in the engine.  No further hook calls occur for this
+        ref.
+
+   INPUTS
+        ref - opaque handle from ``MDNS_BrowseRef``.
+
+   RESULTS
+        None.
+
+   SEE ALSO
+        BrowseServiceTypeA, CloseMDNSEngine
+
+
+bonami.library/ResolveServiceA                 bonami.library/ResolveServiceA
+
+   NAME
+        ResolveServiceA - look up one service instance
+
+   SYNOPSIS
+        result = ResolveServiceA(name, type, hook, tags)
+          d0                     a0    a1    a2     a3
+
+        LONG ResolveServiceA(STRPTR name, STRPTR type, struct Hook *hook,
+            struct TagItem *tags);
+
+   FUNCTION
+        Resolves a single instance ``name`` of ``type`` to host, port, TXT, and
+        IPv4 address.
+
+        **Cache-first, synchronous:** if the instance is already in the engine
+        cache (from browse or a prior query), the hook is called once with
+        ``MEVENT_RESOLVED`` and ``MDNS_OK`` is returned immediately.
+
+        If not in cache, the engine primes a PTR/query for the type and returns
+        ``MDNSERR_NOTFOUND``.  There is **no asynchronous callback** on a later
+        packet; the client must **poll** by calling ``ResolveServiceA`` again
+        until the cache is populated (see SDK Handshake example).
+
+   INPUTS
+        name - instance name (service label, not FQDN).
+        type - DNS-SD type (e.g. ``_http._tcp``).
+        hook - ``struct Hook``; on success called with ``struct MDNSResolveMsg``
+            (``rm_Code`` = ``MEVENT_RESOLVED``).
+
+   TAGS
+        MDNS_ResolveRef (MDNSResolveRef *) - reserved; written on success but
+            ``StopResolve()`` is currently a no-op.
+
+   RESULTS
+        ``MDNS_OK`` if resolved and hook fired; ``MDNSERR_NOTFOUND`` if not yet
+        in cache; other ``MDNSERR_*`` on failure.
+
+   NOTES
+        **Hook context:** same rules as ``BrowseServiceTypeA``.
+
+        Locally registered services (``RegisterServiceA`` on this machine) are
+        in the cache immediately for resolve without network RX.
+
+   SEE ALSO
+        BrowseServiceTypeA, StopResolve, Using bonami.library
+
+
+bonami.library/StopResolve                         bonami.library/StopResolve
+
+   NAME
+        StopResolve - cancel resolve (reserved)
+
+   SYNOPSIS
+        StopResolve(ref)
+                    a0
+
+        void StopResolve(MDNSResolveRef ref);
+
+   FUNCTION
+        Reserved for future cancel of an in-flight resolve session.
+
+   INPUTS
+        ref - opaque handle from ``MDNS_ResolveRef``.
+
+   RESULTS
+        None.
+
+   NOTES
+        **Currently a no-op.**  Resolve is synchronous per call; polling is
+        stopped by simply not calling ``ResolveServiceA`` again.
+
+   SEE ALSO
+        ResolveServiceA
+
+
+bonami.library/MakeTXTRecordA                   bonami.library/MakeTXTRecordA
+
+   NAME
+        MakeTXTRecordA - allocate a TXT record buffer
+
+   SYNOPSIS
+        result = MakeTXTRecordA(tags, record, recordLen)
+          d0                  a0     a1       a2
+
+        LONG MakeTXTRecordA(struct TagItem *tags, APTR *record,
+            ULONG *recordLen);
+
+   FUNCTION
+        Allocates a buffer and copies the string from an ``MDNS_TXTRecord`` tag.
+        Convenience helper for clients that want a separate TXT blob; registration
+        via ``RegisterServiceA`` accepts ``MDNS_TXTRecord`` directly without
+        this call.
+
+   TAGS
+        MDNS_TXTRecord (STRPTR) - source string; required.  Length must not
+            exceed ``MDNS_MAX_TXT`` (256).
+
+   INPUTS
+        record - pointer to variable receiving AllocMem buffer.
+        recordLen - pointer to variable receiving byte length.
+
+   RESULTS
+        ``MDNS_OK`` on success; ``MDNSERR_BADPARAM`` or ``MDNSERR_NOMEM`` on
+        failure.
+
+   SEE ALSO
+        FreeTXTRecord, RegisterServiceA
+
+
+bonami.library/FreeTXTRecord                       bonami.library/FreeTXTRecord
+
+   NAME
+        FreeTXTRecord - free a TXT buffer from MakeTXTRecordA
+
+   SYNOPSIS
+        FreeTXTRecord(record)
+                      a0
+
+        void FreeTXTRecord(APTR record);
+
+   FUNCTION
+        Frees memory returned by ``MakeTXTRecordA``.
+
+   INPUTS
+        record - buffer from ``MakeTXTRecordA``, or NULL (ignored).
+
+   RESULTS
+        None.
+
+   SEE ALSO
+        MakeTXTRecordA
+
+
+bonami.library/GetMDNSStatusA                   bonami.library/GetMDNSStatusA
+
+   NAME
+        GetMDNSStatusA - query engine network diagnostics
+
+   SYNOPSIS
+        result = GetMDNSStatusA(tags)
+          d0                    a0
+
+        LONG GetMDNSStatusA(struct TagItem *tags);
+
+   FUNCTION
+        Returns engine packet and browse-handler counters for debugging and
+        test harnesses.  Each tag's ``ti_Data`` must point at a ``ULONG`` output
+        variable.
+
+   TAGS
+        MDNS_StatusRxPackets (ULONG *) - datagrams received by the engine
+            (``recvfrom`` count).
+
+        MDNS_StatusTxPackets (ULONG *) - datagrams sent by the engine.
+
+        MDNS_StatusRxAnswers (ULONG *) - answer records parsed from RX packets.
+
+        MDNS_StatusDbgRecs (ULONG *) - records entering browse handler.
+
+        MDNS_StatusDbgPtr (ULONG *) - PTR records seen by browse handler.
+
+        MDNS_StatusDbgNotify (ULONG *) - browse hook delivery attempts.
+
+   RESULTS
+        ``MDNS_OK`` if the engine is reachable; ``MDNSERR_*`` otherwise.
+        Requested counters are written only on success.
+
+   NOTES
+        Requires ``OpenMDNSEngine()``.  Safe to call from the client task (not
+        from a browse Hook).
+
+   SEE ALSO
+        OpenMDNSEngine, BrowseServiceTypeA
+
+
+bonami.library/InquiryFromNIPCTagsA       bonami.library/InquiryFromNIPCTagsA
+
+   NAME
+        InquiryFromNIPCTagsA - NIPC inquiry tags via mDNS (Envoy bridge)
+
+   SYNOPSIS
+        result = InquiryFromNIPCTagsA(hook, maxTime, maxResponses, tags)
+          d0                         a0     d0        d1           a1
+
+        LONG InquiryFromNIPCTagsA(struct Hook *hook, ULONG maxTime,
+            ULONG maxResponses, struct TagItem *tags);
+
+   FUNCTION
+        Called from ``nipc.library`` when bonami is present.  Maps an
+        ``NIPCInquiryA``-style tag list to an mDNS browse/inquiry session for
+        ``_envoy-nipc._tcp``.  Application code should use ``NIPCInquiryA`` only.
+
+        The tag list is copied into engine memory; the copy is freed by the
+        engine when the inquiry completes or expires.
+
+   INPUTS
+        hook - Envoy hook; receives tag arrays via ``CallHookPkt``.
+        maxTime - inquiry lifetime in seconds (engine default 30 if zero passed
+            internally; **must be non-zero** at this entry point).
+        maxResponses - maximum responses before auto-complete (0 → default 32).
+        tags - NIPC query tags (``MATCH_ENTITY``, ``QUERY_HOSTNAME``, etc.).
+
+   RESULTS
+        ``MDNS_OK`` or negative ``MDNSERR_*``.
+
+   NOTES
+        **Hook context:** same restrictions as browse hooks (engine task).
+
+   SEE ALSO
+        PublishNIPCEntitiesA, ``<envoy/nipc.h>``, docs/API_SHAPE.md
+
+
+bonami.library/PublishNIPCEntitiesA       bonami.library/PublishNIPCEntitiesA
+
+   NAME
+        PublishNIPCEntitiesA - publish Envoy NIPC entities via mDNS
+
+   SYNOPSIS
+        result = PublishNIPCEntitiesA(tags)
+          d0                          a0
+
+        LONG PublishNIPCEntitiesA(struct TagItem *tags);
+
+   FUNCTION
+        Entry point for ``nipc.library`` to advertise Envoy NIPC entities when
+        bonami is the discovery backend.  Application code normally uses
+        ``RegisterServiceA`` or nipc APIs instead.
+
+   INPUTS
+        tags - reserved for future entity list; **currently ignored**.
+
+   RESULTS
+        ``MDNS_OK`` if the engine can be opened; does not yet register services
+        from ``tags``.  **Stub / partial implementation.**
+
+   SEE ALSO
+        UnpublishNIPCEntitiesA, RegisterServiceA, InquiryFromNIPCTagsA
+
+
+bonami.library/UnpublishNIPCEntitiesA   bonami.library/UnpublishNIPCEntitiesA
+
+   NAME
+        UnpublishNIPCEntitiesA - withdraw Envoy NIPC mDNS advertisements
+
+   SYNOPSIS
+        UnpublishNIPCEntitiesA()
+                               a6
+
+        void UnpublishNIPCEntitiesA(void);
+
+   FUNCTION
+        Counterpart to ``PublishNIPCEntitiesA`` for ``nipc.library``.
+
+   RESULTS
+        None.
+
+   NOTES
+        **Currently a no-op stub.**
+
+   SEE ALSO
+        PublishNIPCEntitiesA, DeregisterService
+
+
+
+Tag definitions, error codes, hook structures, and buffer limits: ``<bonami/mdns.h>``.
+Envoy bridge LVO notes: ``<bonami/nipc.h>``.
+API layering and discovery vs data plane: ``docs/API_SHAPE.md``.
+Example programs and hook patterns: ``SDK/Examples/README.md``.

@@ -1,0 +1,78 @@
+#
+# SDK/examples/smakefile - bonami.library sample programs (SAS/C)
+#
+# Every program is linked with the SAS/C C startup (sc:lib/c.o) FIRST in the
+# FROM list.  Without it the executable has no runtime setup (SysBase/DOSBase
+# auto-init, stack, argc/argv, clean exit), which makes native dos.library
+# output silently vanish and crashes the program on its first library calls.
+#
+
+CC      = sc
+LD      = slink
+RM      = delete force quiet
+
+STARTUP = sc:lib/c.o
+LIBS    = LIB:sc.lib LIB:amiga.lib
+COMMON  = ba_common.o
+TYPES   = ba_types.o
+PROGS   = mdns_status register_envoy_nipc browse_envoy_nipc service_browser dnssd nearby handshake share
+
+all: $(PROGS)
+
+ba_common.o: ba_common.c ba_common.h
+	$(CC) ba_common.c
+
+ba_types.o: ba_types.c ba_types.h
+	$(CC) ba_types.c
+
+mdns_status: mdns_status.o $(COMMON)
+	$(LD) FROM $(STARTUP) mdns_status.o ba_common.o LIB $(LIBS) SC SD TO mDNS_status
+
+mdns_status.o: mdns_status.c ba_common.h
+	$(CC) mdns_status.c
+
+register_envoy_nipc: register_envoy_nipc.o $(COMMON)
+	$(LD) FROM $(STARTUP) register_envoy_nipc.o ba_common.o LIB $(LIBS) SC SD TO register_envoy_nipc
+
+register_envoy_nipc.o: register_envoy_nipc.c ba_common.h
+	$(CC) register_envoy_nipc.c
+
+browse_envoy_nipc: browse_envoy_nipc.o $(COMMON)
+	$(LD) FROM $(STARTUP) browse_envoy_nipc.o ba_common.o LIB $(LIBS) SC SD TO browse_envoy_nipc
+
+browse_envoy_nipc.o: browse_envoy_nipc.c ba_common.h
+	$(CC) browse_envoy_nipc.c
+
+service_browser: service_browser.o $(COMMON)
+	$(LD) FROM $(STARTUP) service_browser.o ba_common.o LIB $(LIBS) SC SD TO service_browser
+
+service_browser.o: service_browser.c ba_common.h
+	$(CC) service_browser.c
+
+dnssd: dnssd.o $(COMMON)
+	$(LD) FROM $(STARTUP) dnssd.o ba_common.o LIB $(LIBS) SC SD TO dnssd
+
+dnssd.o: dnssd.c ba_common.h
+	$(CC) dnssd.c
+
+nearby: nearby.o $(COMMON) $(TYPES)
+	$(LD) FROM $(STARTUP) nearby.o ba_common.o ba_types.o LIB $(LIBS) SC SD TO Nearby
+
+nearby.o: nearby.c ba_common.h ba_types.h
+	$(CC) nearby.c
+
+handshake: handshake.o $(COMMON) $(TYPES)
+	$(LD) FROM $(STARTUP) handshake.o ba_common.o ba_types.o LIB $(LIBS) SC SD TO Handshake
+
+handshake.o: handshake.c ba_common.h ba_types.h
+	$(CC) handshake.c
+
+share: share.o $(COMMON) $(TYPES)
+	$(LD) FROM $(STARTUP) share.o ba_common.o ba_types.o LIB $(LIBS) SC SD TO Share
+
+share.o: share.c ba_common.h ba_types.h
+	$(CC) share.c
+
+clean:
+	-$(RM) \#?.o
+	-$(RM) $(PROGS)

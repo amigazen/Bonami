@@ -1,0 +1,33 @@
+==id $VER: bonami_lib.sfd 40.0 (8.7.2026)
+*"bonami.library"
+==base _BonamiBase
+==basetype struct BonamiBase *
+==libname bonami.library
+==bias 30
+==public
+==include <exec/types.h>
+==include <utility/tagitem.h>
+==include <utility/hooks.h>
+==include <bonami/mdns.h>
+==include <bonami/nipc.h>
+==typedef MDNSRegisterRef
+==typedef MDNSBrowseRef
+==typedef MDNSResolveRef
+==version 40
+*
+LONG OpenMDNSEngine()()
+void CloseMDNSEngine()()
+LONG RegisterServiceA(struct TagItem *tags)(a0)
+LONG UpdateServiceA(MDNSRegisterRef ref, struct TagItem *tags)(a0,a1)
+void DeregisterService(MDNSRegisterRef ref)(a0)
+LONG BrowseServiceTypeA(STRPTR type, struct Hook *hook, struct TagItem *tags)(a0,a1,a2)
+void StopBrowse(MDNSBrowseRef ref)(a0)
+LONG ResolveServiceA(STRPTR name, STRPTR type, struct Hook *hook, struct TagItem *tags)(a0,a1,a2,a3)
+void StopResolve(MDNSResolveRef ref)(a0)
+LONG MakeTXTRecordA(struct TagItem *tags, APTR *record, ULONG *recordLen)(a0,a1,a2)
+void FreeTXTRecord(APTR record)(a0)
+LONG GetMDNSStatusA(struct TagItem *tags)(a0)
+LONG InquiryFromNIPCTagsA(struct Hook *hook, ULONG maxTime, ULONG maxResponses, struct TagItem *tags)(a0,d0,d1,a1)
+LONG PublishNIPCEntitiesA(struct TagItem *tags)(a0)
+void UnpublishNIPCEntitiesA()()
+==end

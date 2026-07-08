@@ -1,0 +1,80 @@
+#
+# Source/bonami/smakefile - bonami.library (CLib37x pattern)
+#
+
+CC      = sc
+LD      = slink
+RM      = delete force quiet
+
+TARGET  = bonami.library
+BUILD_H = private/bonami_build.h
+
+OBJS    = StartUp.o LibInit.o ba_debug.o
+OBJS    = $(OBJS) bonami_lib.o bonami_ipc.o
+OBJS    = $(OBJS) mdns_dns.o mdns_net.o mdns_token.o
+OBJS    = $(OBJS) mdns_engine.o mdns_reg.o mdns_browse.o mdns_inquiry.o
+
+all: $(TARGET)
+
+rebuild: clean all
+
+$(TARGET): $(OBJS) smakefile.wth $(BUILD_H)
+	$(LD) WITH smakefile.wth WITH LIB:utillib.with
+
+StartUp.o: StartUp.c $(BUILD_H) private/bonami_internal.h
+	$(CC) StartUp.c
+
+LibInit.o: LibInit.c $(BUILD_H)
+	$(CC) LibInit.c
+
+ba_debug.o: ba_debug.c private/bonami_debug.h
+	$(CC) ba_debug.c
+
+bonami_lib.o: bonami_lib.c private/bonami_internal.h private/bonami_ipc.h
+	$(CC) bonami_lib.c
+
+bonami_ipc.o: bonami_ipc.c private/bonami_internal.h private/bonami_ipc.h private/mdns_engine.h
+	$(CC) bonami_ipc.c
+
+mdns_dns.o: mdns_dns.c private/mdns_dns.h
+	$(CC) mdns_dns.c
+
+mdns_net.o: mdns_net.c private/mdns_engine.h private/mdns_dns.h private/bonami_bases.h
+	$(CC) mdns_net.c
+
+mdns_token.o: mdns_token.c private/bonami_internal.h private/mdns_engine.h
+	$(CC) mdns_token.c
+
+mdns_engine.o: mdns_engine.c private/mdns_engine.h private/mdns_dns.h private/bonami_ipc.h
+	$(CC) mdns_engine.c
+
+mdns_reg.o: mdns_reg.c private/mdns_engine.h private/mdns_dns.h private/bonami_ipc.h
+	$(CC) mdns_reg.c
+
+mdns_browse.o: mdns_browse.c private/mdns_engine.h private/mdns_dns.h private/bonami_ipc.h
+	$(CC) mdns_browse.c
+
+mdns_inquiry.o: mdns_inquiry.c private/mdns_engine.h private/bonami_ipc.h
+	$(CC) mdns_inquiry.c
+
+release:
+	Copy $(TARGET) //SYS/Libs/$(TARGET)
+
+install:
+	Copy $(TARGET) LIBS:$(TARGET)
+	avail flush
+
+headers:
+	Copy clone /include/bonami/bonami.h //SDK/Include_h/bonami/bonami.h
+	Copy clone /include/bonami/mdns.h //SDK/Include_h/bonami/mdns.h
+	Copy clone /include/bonami/nipc.h //SDK/Include_h/bonami/nipc.h
+	Copy clone /include/libraries/bonamibase.h //SDK/Include_h/libraries/bonamibase.h
+	Copy clone /include/proto/bonami.h //SDK/Include_h/proto/bonami.h
+	Copy clone /include/clib/bonami_protos.h //SDK/Include_h/clib/bonami_protos.h
+	Copy clone /include/pragmas/bonami_pragmas.h //SDK/Include_h/pragmas/bonami_pragmas.h
+	Copy clone //SDK/Doc/bonami.doc //SDK/Doc/bonami.doc
+
+clean:
+	-$(RM) \#?.o
+	-$(RM) $(TARGET)
+	-$(RM) $(TARGET).info

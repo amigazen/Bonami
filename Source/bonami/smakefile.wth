@@ -1,0 +1,16 @@
+FROM     StartUp.o
+         LibInit.o
+         ba_debug.o
+         bonami_lib.o
+         bonami_ipc.o
+         mdns_dns.o
+         mdns_net.o
+         mdns_token.o
+         mdns_engine.o
+         mdns_reg.o
+         mdns_browse.o
+         mdns_inquiry.o
+LIB      LIB:sc.lib LIB:amiga.lib
+SC SD ND
+NODEBUG
+TO       bonami.library

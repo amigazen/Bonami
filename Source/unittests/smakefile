@@ -1,0 +1,25 @@
+#
+# Source/test/smakefile - bonami.library console test harness (SAS/C)
+#
+# Requires:
+#   LIBS:bonami.library  (cd /bonami && smake install)
+#   headers              (cd /bonami && smake headers)
+#
+
+CC      = sc
+LD      = slink
+RM      = delete force quiet
+
+TARGET  = ba_test
+
+all: $(TARGET)
+
+$(TARGET): ba_test.o smakefile
+	$(LD) FROM sc:lib/c.o ba_test.o LIB LIB:sc.lib LIB:amiga.lib SC SD TO $(TARGET)
+
+ba_test.o: ba_test.c ba_test.h /include/pragmas/bonami_pragmas.h
+	$(CC) ba_test.c
+
+clean:
+	-$(RM) \#?.o
+	-$(RM) $(TARGET)
