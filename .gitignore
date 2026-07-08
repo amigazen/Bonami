@@ -1,0 +1,7 @@
+*.o
+*.uaem
+*.map
+*.log
+*.sym
+output.txt
+docs/*

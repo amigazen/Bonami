@@ -91,7 +91,7 @@ Nearby ALL RAW         ; kinds with underlying DNS-SD type strings
 
 ```text
 Handshake AmigaTest web
-Handshake "Tim's Mac" companion TIME 45
+Handshake "mac_bonjour_1" companion TIME 45
 ```
 
 **Share** — advertise from this Amiga:
