@@ -48,7 +48,7 @@ mdnsRegBuildTypeFqdn(char *buf, LONG buflen, const char *type, const char *domai
 /*
  * Build the host's fully-qualified name for the SRV target and A record.  The
  * engine stores only the bare host label (e.g. "amiga1" from gethostname());
- * wire-encoding that alone yields "dogbert5." (one label + root), which is not
+ * wire-encoding that alone yields "amiga1." (one label + root), which is not
  * resolvable.  Append the mDNS domain to make "amiga1.local" unless the host
  * name already carries a dotted domain.
  */

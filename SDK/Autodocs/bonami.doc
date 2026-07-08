@@ -1,7 +1,7 @@
 
 TABLE OF CONTENTS
 
-bonami.library/Using bonami.library
+bonami.library/background
 bonami.library/OpenMDNSEngine
 bonami.library/CloseMDNSEngine
 bonami.library/RegisterServiceA
@@ -19,7 +19,7 @@ bonami.library/PublishNIPCEntitiesA
 bonami.library/UnpublishNIPCEntitiesA
 
 
-bonami.library/Using bonami.library           bonami.library/Using bonami.library
+bonami.library/background           bonami.library/background
 
    NAME
         bonami.library - Multicast DNS and DNS-SD for AmigaOS
