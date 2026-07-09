@@ -167,6 +167,7 @@ mdnsBrowseNotifyAll(struct MDNSEngineToken *tok, struct MDNSCacheEntry *ce)
     struct MDNSBrowseSession *bs;
     struct MDNSInquirySession *is;
     struct Node *n;
+    struct Node *next;
 
     ObtainSemaphore(&tok->et_SessionLock);
     for (n = tok->et_BrowseSessions.lh_Head; n != NULL && n->ln_Succ != NULL;
@@ -176,8 +177,15 @@ mdnsBrowseNotifyAll(struct MDNSEngineToken *tok, struct MDNSCacheEntry *ce)
             mdnsBrowseFireHook(tok, bs, ce, MEVENT_ADD);
         }
     }
+    /*
+     * mdnsInquiryFireNIPC() may Remove()/FreeMem() the session it is given
+     * (when a one-shot inquiry has satisfied its response cap), so the next
+     * link must be latched BEFORE the call - reading n->ln_Succ afterwards
+     * would dereference a freed node and walk into corrupted memory.
+     */
     for (n = tok->et_InquirySessions.lh_Head; n != NULL && n->ln_Succ != NULL;
-        n = n->ln_Succ) {
+        n = next) {
+        next = n->ln_Succ;
         is = (struct MDNSInquirySession *)n;
         mdnsInquiryFireNIPC(tok, is, ce);
     }

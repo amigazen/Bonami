@@ -297,7 +297,13 @@ __ASM__ __SAVE_DS__ MakeTXTRecordA(
         return MDNSERR_BADPARAM;
     }
 
-    buf = (UBYTE *)AllocMem(len + 1, MEMF_CLEAR);
+    /*
+     * Allocate a fixed MDNS_MAX_TXT + 1 block (never just len + 1) so that
+     * FreeTXTRecord(), which is handed only the record pointer and not its
+     * length, can FreeMem() the exact same size.  A size-mismatched FreeMem
+     * corrupts the allocator free-list ("corrupt memory list").
+     */
+    buf = (UBYTE *)AllocMem((ULONG)(MDNS_MAX_TXT + 1), MEMF_CLEAR);
     if (buf == NULL) {
         return MDNSERR_NOMEM;
     }
@@ -315,7 +321,8 @@ __ASM__ __SAVE_DS__ FreeTXTRecord(
 {
     (void)base;
     if (record != NULL) {
-        FreeMem(record, MDNS_MAX_TXT + 2);
+        /* Must match MakeTXTRecordA's fixed allocation size exactly. */
+        FreeMem(record, (ULONG)(MDNS_MAX_TXT + 1));
     }
 }
 

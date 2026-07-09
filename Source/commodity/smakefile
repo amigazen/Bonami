@@ -1,0 +1,45 @@
+#
+# Source/commodity/smakefile - Bonami mDNS commodity (SAS/C)
+#
+# Standalone Exchange commodity: Ctrl-Alt-N opens a window with Nearby,
+# Handshake and Share panels backed by bonami.library.
+#
+# Requires bonami.library installed (LIBS: or in path).  Link sc:lib/c.o first.
+#
+
+CC      = sc
+LD      = slink
+RM      = delete force quiet
+
+STARTUP = sc:lib/c.o
+LIBS    = LIB:sc.lib LIB:amiga.lib
+TARGET  = Bonami
+OBJS    = bonami_main.o bonami_window.o bonami_mdns.o bonami_types.o
+
+all: $(TARGET)
+
+$(TARGET): $(OBJS)
+	$(LD) FROM $(STARTUP) bonami_main.o bonami_window.o bonami_mdns.o \
+	    bonami_types.o LIB $(LIBS) SC SD TO $(TARGET)
+
+bonami_main.o: bonami_main.c bonami_ce.h bonami_window.h bonami_mdns.h
+	$(CC) bonami_main.c
+
+bonami_window.o: bonami_window.c bonami_ce.h bonami_window.h bonami_mdns.h bonami_types.h
+	$(CC) bonami_window.c
+
+bonami_mdns.o: bonami_mdns.c bonami_mdns.h bonami_types.h
+	$(CC) bonami_mdns.c
+
+bonami_types.o: bonami_types.c bonami_types.h
+	$(CC) bonami_types.c
+
+clean:
+	-$(RM) \#?.o
+	-$(RM) $(TARGET)
+
+install:
+	Copy $(TARGET) SYS:Tools/Commodities/Bonami
+	Copy $(TARGET).info SYS:Tools/Commodities/Bonami.info
+
+.PHONY: all clean install

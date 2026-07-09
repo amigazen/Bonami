@@ -24,7 +24,7 @@
 #include <libraries/bsdsocket.h>
 
 #define EXLIBNAME "bonami"
-#define EXLIBVER  " 40.0 (8.7.2026)"
+#define EXLIBVER  " 40.1 (8.7.2026)"
 
 const char BONAMI_LibName[] = EXLIBNAME ".library";
 const char BONAMI_LibID[]   = EXLIBNAME EXLIBVER;
@@ -34,8 +34,24 @@ extern struct DosLibrary *DOSBase;
 extern struct Library *UtilityBase;
 extern struct Library *SocketBase;
 
-static int BonamiSocketErrno;
-
+/*
+ * Only task-independent library bases may be opened here and shared for the
+ * whole resident lifetime.  dos.library and utility.library are re-entrant and
+ * safe to use from any task (including the engine's mdns.task), so opening them
+ * once at InitLib time is correct.
+ *
+ * bsdsocket.library is DELIBERATELY NOT opened here.  A bsdsocket base is bound
+ * to the task that opened it (each task keeps its own socket/errno context), so
+ * a base opened in InitLib would belong to whichever arbitrary process first
+ * loaded the library.  Because the library is resident, that base outlives the
+ * loading process; when that process exits, bsdsocket runs its per-task cleanup
+ * and tears the context down beneath us, leaving a dangling SocketBase that
+ * bsdsocket's own bookkeeping then double-frees -> the allocator free-list is
+ * corrupted and the machine panics with "corrupt memory list" a run or two
+ * later.  The engine task instead opens (and closes) its OWN bsdsocket base in
+ * its own context (see MDNSEngineMain / mdns_net.c); no other code in the
+ * library performs socket calls, so the global SocketBase stays unused (NULL).
+ */
 ULONG __SAVE_DS__
 L_OpenLibs(VOID)
 {
@@ -51,19 +67,6 @@ L_OpenLibs(VOID)
         return 1;
     }
 
-    SocketBase = OpenLibrary("bsdsocket.library", 4);
-    if (SocketBase == NULL) {
-        CloseLibrary(UtilityBase);
-        UtilityBase = NULL;
-        CloseLibrary((struct Library *)DOSBase);
-        DOSBase = NULL;
-        return 1;
-    }
-
-    SocketBaseTags(SBTM_SETVAL(SBTC_ERRNOPTR(sizeof(int))), (ULONG)&BonamiSocketErrno,
-        SBTM_SETREF(SBTC_LOGTAGPTR), (ULONG)"bonami",
-        TAG_END);
-
     baDbgPut("bonami: L_OpenLibs success\n");
     return 0;
 }
@@ -71,10 +74,6 @@ L_OpenLibs(VOID)
 VOID __SAVE_DS__
 L_CloseLibs(VOID)
 {
-    if (SocketBase != NULL) {
-        CloseLibrary(SocketBase);
-        SocketBase = NULL;
-    }
     if (UtilityBase != NULL) {
         CloseLibrary(UtilityBase);
         UtilityBase = NULL;
